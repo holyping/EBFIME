@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 16 16">
+  <title>超强二笔输入法（浅色 Y 线版）</title>
+  <desc>与主版本相同，另在 Y 形分界处加一条半透明白色细线。</desc>
+  <defs>
+    <linearGradient id="top-grey" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="7.5">
+      <stop offset="0" stop-color="#E6E6E6"/>
+      <stop offset="1" stop-color="#ABABAB"/>
+    </linearGradient>
+  </defs>
+  <rect width="16" height="16" fill="url(#top-grey)"/>
+  <path d="M0 0L8 7.5V16H0Z" fill="#FF0000"/>
+  <path d="M16 0V16H8V7.5Z" fill="#008000"/>
+  <path d="M0 0L8 7.5L16 0M8 7.5V16" fill="none" stroke="#FFFFFF" stroke-opacity=".55" stroke-width=".6"/>
+</svg>

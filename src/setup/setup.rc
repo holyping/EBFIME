@@ -1,0 +1,9 @@
+#include "resource.h"
+
+IDI_SETUP_ICON  ICON    "..\\..\\assets\\ebfime.ico"
+
+IDR_FILE_DLL64  RCDATA  "..\\..\\build-x64\\Release\\EBFIME64.dll"
+IDR_FILE_DLL32  RCDATA  "..\\..\\build-x86\\Release\\EBFIME32.dll"
+IDR_FILE_CQLB   RCDATA  "..\\..\\cqlb.mb"
+IDR_FILE_QP     RCDATA  "..\\..\\quanpin.mb"
+IDR_FILE_PUNCT  RCDATA  "..\\..\\punct.mb"

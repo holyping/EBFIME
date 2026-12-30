@@ -1,0 +1,32 @@
+# CMake build directories
+/build/
+/build-*/
+/out/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+
+# Visual Studio local state & build intermediates
+.vs/
+*.suo
+*.user
+*.VC.db
+*.VC.opendb
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.ipdb
+*.iobj
+*.pch
+*.tlog
+
+# Backup & temporary files
+*.bak
+*.old.*
+*.tmp
+*~
+
+# Generated standalone installer binaries (distribute via Releases)
+/超强两笔输入法安装程序.exe
+/EBFIME_Setup.exe

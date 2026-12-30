@@ -1,0 +1,5 @@
+#include "resource.h"
+
+IDI_EBFIME_ICON  ICON  "..\\..\\assets\\ebfime.ico"
+IDI_MODE_CN      ICON  "..\\..\\assets\\mode_cn.ico"
+IDI_MODE_EN      ICON  "..\\..\\assets\\mode_en.ico"
