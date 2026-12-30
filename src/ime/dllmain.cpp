@@ -1,6 +1,8 @@
 #include <windows.h>
 #include <objbase.h>
 
+#include "ime/candidate_ui.h"
+#include "ime/config_ui.h"
 #include "ime/globals.h"
 #include "ime/register.h"
 #include "ime/text_service.h"
@@ -57,10 +59,13 @@ private:
 
 } // namespace
 
-BOOL WINAPI DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID) {
+BOOL WINAPI DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID lpvReserved) {
     if (dwReason == DLL_PROCESS_ATTACH) {
         ebf::g_hInst = hInstance;
         DisableThreadLibraryCalls(hInstance);
+    } else if (dwReason == DLL_PROCESS_DETACH && lpvReserved == nullptr) {
+        UnregisterClassW(ebf::kCandidateWndClass, hInstance);
+        UnregisterClassW(ebf::kConfigWndClass, hInstance);
     }
     return TRUE;
 }

@@ -152,7 +152,7 @@ STDMETHODIMP EbfLangBarItemButton::OnClick(TfLBIClick click, POINT pt, const REC
 
     if (click == TF_LBI_CLK_LEFT) {
         service_->ToggleEnglishModeFromLangBar();
-    } else if (click == TF_LBI_CLK_RIGHT) {
+    } else if (click == TF_LBI_CLK_RIGHT && !service_->IsUILessMode()) {
         const UINT cmd = ShowTrayContextMenu(service_, pt);
         if (cmd != 0) {
             OnMenuSelect(cmd);
@@ -174,7 +174,10 @@ STDMETHODIMP EbfLangBarItemButton::InitMenu(ITfMenu* pMenu) {
     addItem(kMenuIdFullWidthChar, L"全角文字 (Shift+Space)",  service_->IsFullWidthChar());
     addItem(kMenuIdFullWidthPunc, L"中文标点 (Ctrl+.)",       service_->IsFullWidthPunct());
     pMenu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr, nullptr, 0, nullptr);
-    addItem(kMenuIdSettings,      L"输入法设置...",           false);
+    const wchar_t* cfgLabel = L"输入法设置...";
+    const DWORD cfgFlags = service_->IsUILessMode() ? TF_LBMENUF_GRAYED : 0;
+    pMenu->AddMenuItem(kMenuIdSettings, cfgFlags, nullptr, nullptr,
+                       cfgLabel, static_cast<ULONG>(wcslen(cfgLabel)), nullptr);
     return S_OK;
 }
 

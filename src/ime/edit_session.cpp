@@ -1,5 +1,6 @@
 #include "ime/edit_session.h"
 
+#include "ime/globals.h"
 #include "ime/text_service.h"
 
 namespace ebf {
@@ -19,6 +20,7 @@ EbfEditSession::EbfEditSession(EbfTextService* pService,
     if (service_) service_->AddRef();
     if (context_) context_->AddRef();
     if (targetComp_) targetComp_->AddRef();
+    DllAddRef();
 }
 
 EbfEditSession::~EbfEditSession() {
@@ -34,6 +36,7 @@ EbfEditSession::~EbfEditSession() {
         service_->Release();
         service_ = nullptr;
     }
+    DllRelease();
 }
 
 STDMETHODIMP EbfEditSession::QueryInterface(REFIID riid, void** ppvObj) {
@@ -67,7 +70,7 @@ STDMETHODIMP EbfEditSession::DoEditSession(TfEditCookie ec) {
         service_->DoUpdateComposition(ec, context_, text_);
         break;
     case EditOp::CommitText:
-        service_->DoCommitComposition(ec, context_, text_, nextPreedit_);
+        service_->DoCommitComposition(ec, context_, text_, nextPreedit_, targetComp_);
         break;
     case EditOp::CancelComposition:
         service_->DoCancelComposition(ec, context_, targetComp_);

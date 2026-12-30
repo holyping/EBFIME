@@ -272,6 +272,9 @@ void EbfTextService::ReloadSettingsIfChanged(bool applyInitialModes) {
 }
 
 void EbfTextService::OpenSettingsDialog(HWND hwndParent) {
+    if (IsUILessMode()) {
+        return;
+    }
     if (ShowConfigDialog(hwndParent)) {
         ReloadSettingsIfChanged(true);
         SyncCompartmentsFromEngine();
@@ -282,9 +285,8 @@ void EbfTextService::OpenSettingsDialog(HWND hwndParent) {
 void EbfTextService::ToggleEnglishModeFromLangBar() {
     const bool wasComposing = engine_.IsComposing();
     engine_.ToggleEnglishMode();
-    if (wasComposing && composition_ && compositionContext_) {
-        RequestEditSession(compositionContext_, EditOp::CancelComposition, {}, {}, composition_);
-        ReleaseCompositionRef();
+    if (wasComposing) {
+        CancelActiveComposition();
         HideCandidateUI();
     }
     SyncCompartmentsFromEngine();
@@ -309,7 +311,7 @@ STDMETHODIMP EbfTextService::Activate(ITfThreadMgr* ptim, TfClientId tid) {
 
 STDMETHODIMP EbfTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD dwFlags) {
     if (!ptim) return E_INVALIDARG;
-    if (threadMgr_) {
+    if (threadMgr_ || candUIElem_ || uiElementMgr_ || langBarBtn_) {
         Deactivate();
     }
 
@@ -347,26 +349,33 @@ STDMETHODIMP EbfTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWOR
 
     // Query UIElementMgr (for DirectX UILess mode)
     threadMgr_->QueryInterface(IID_ITfUIElementMgr, reinterpret_cast<void**>(&uiElementMgr_));
-    candUIElem_ = new (std::nothrow) CandidateListUIElement();
+    candUIElem_ = new (std::nothrow) CandidateListUIElement(this);
+    if (candUIElem_) {
+        ITfDocumentMgr* pFocus = nullptr;
+        if (SUCCEEDED(threadMgr_->GetFocus(&pFocus)) && pFocus) {
+            candUIElem_->SetDocumentMgr(pFocus);
+            pFocus->Release();
+        }
+    }
 
     // Sync Windows 11 taskbar input mode compartments & 中/英 button
     InitCompartments();
-    InitLangBar();
+    if (!IsUILessMode()) {
+        InitLangBar();
+    }
 
     return S_OK;
 }
 
 STDMETHODIMP EbfTextService::Deactivate() {
-    if (composition_ && compositionContext_) {
-        RequestEditSession(compositionContext_, EditOp::CancelComposition, {}, {}, composition_);
-    }
+    CancelActiveComposition();
     HideCandidateUI();
-    ReleaseCompositionRef();
 
-    engine_.ResetComposition();
+    engine_.ShrinkBuffers();
     candWindow_.Destroy();
 
     if (candUIElem_) {
+        candUIElem_->DetachService();
         candUIElem_->Release();
         candUIElem_ = nullptr;
     }
@@ -404,6 +413,7 @@ STDMETHODIMP EbfTextService::Deactivate() {
     quanpinDict_.Unload();
     punctDict_.Unload();
     clientId_ = TF_CLIENTID_NULL;
+    activateFlags_ = 0;
     inputAttrAtom_ = TF_INVALID_GUIDATOM;
     shiftDownAlone_ = false;
     return S_OK;
@@ -458,8 +468,8 @@ STDMETHODIMP EbfTextService::OnChange(REFGUID rguid) {
                 if (engine_.IsEnglishMode() != shouldBeEnglish) {
                     const bool wasComposing = engine_.IsComposing();
                     engine_.SetEnglishMode(shouldBeEnglish);
-                    if (wasComposing && compositionContext_) {
-                        RequestEditSession(compositionContext_, EditOp::CancelComposition, {}, {}, composition_);
+                    if (wasComposing) {
+                        CancelActiveComposition();
                     }
                     HideCandidateUI();
                     NotifyLangBarUpdate();
@@ -537,10 +547,7 @@ STDMETHODIMP EbfTextService::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumentMg
         candUIElem_->SetDocumentMgr(pdimFocus);
     }
     if (pdimFocus != pdimPrevFocus) {
-        if (composition_ && compositionContext_) {
-            RequestEditSession(compositionContext_, EditOp::CancelComposition, {}, {}, composition_);
-        }
-        ReleaseCompositionRef();
+        CancelActiveComposition();
         engine_.ResetComposition();
         HideCandidateUI();
         shiftDownAlone_ = false;
@@ -611,10 +618,7 @@ bool EbfTextService::TranslateKey(WPARAM wParam, LPARAM /*lParam*/, char& outCh,
 
 STDMETHODIMP EbfTextService::OnSetFocus(BOOL fForeground) {
     if (!fForeground) {
-        if (composition_ && compositionContext_) {
-            RequestEditSession(compositionContext_, EditOp::CancelComposition, {}, {}, composition_);
-        }
-        ReleaseCompositionRef();
+        CancelActiveComposition();
         HideCandidateUI();
         engine_.ResetComposition();
         shiftDownAlone_ = false;
@@ -689,13 +693,14 @@ STDMETHODIMP EbfTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lP
         if (res.keepComposing) {
             RequestEditSession(pic, EditOp::CommitText, res.commitText, engine_.GetPreeditString());
         } else {
-            RequestEditSession(pic, EditOp::CommitText, res.commitText, {});
+            RequestEditSession(pic, EditOp::CommitText, res.commitText, {}, composition_);
+            ReleaseCompositionRef();
             HideCandidateUI();
         }
         break;
     case KeyAction::Cancel:
         *pfEaten = TRUE;
-        RequestEditSession(pic, EditOp::CancelComposition);
+        CancelActiveComposition(pic);
         HideCandidateUI();
         break;
     }
@@ -718,8 +723,8 @@ STDMETHODIMP EbfTextService::OnTestKeyUp(ITfContext* pic, WPARAM wParam, LPARAM 
             engine_.ToggleEnglishMode();
             SyncCompartmentsFromEngine();
             NotifyLangBarUpdate();
-            if (wasComposing && pic) {
-                RequestEditSession(pic, EditOp::CancelComposition);
+            if (wasComposing) {
+                CancelActiveComposition(pic);
                 HideCandidateUI();
             }
         } else {
@@ -769,6 +774,14 @@ void EbfTextService::RequestEditSession(ITfContext* pContext,
     session->Release();
 }
 
+void EbfTextService::CancelActiveComposition(ITfContext* fallbackContext) {
+    ITfContext* ctx = compositionContext_ ? compositionContext_ : fallbackContext;
+    if (ctx && (composition_ || fallbackContext)) {
+        RequestEditSession(ctx, EditOp::CancelComposition, {}, {}, composition_);
+    }
+    ReleaseCompositionRef();
+}
+
 void EbfTextService::ReleaseCompositionRef() {
     if (composition_) {
         composition_->Release();
@@ -806,10 +819,7 @@ bool EbfTextService::StartComposition(TfEditCookie ec, ITfContext* pContext) {
         return true;
     }
     if (composition_ && compositionContext_ != pContext) {
-        if (compositionContext_) {
-            RequestEditSession(compositionContext_, EditOp::CancelComposition, {}, {}, composition_);
-        }
-        ReleaseCompositionRef();
+        CancelActiveComposition();
     }
 
     ITfContextComposition* pCtxComp = nullptr;
@@ -866,26 +876,27 @@ void EbfTextService::DoUpdateComposition(TfEditCookie ec, ITfContext* pContext, 
         return;
     }
     const std::wstring currentPreedit = engine_.GetPreeditString();
-    if (!StartComposition(ec, pContext)) {
-        return;
-    }
-    ITfRange* pRange = nullptr;
-    if (SUCCEEDED(composition_->GetRange(&pRange)) && pRange) {
-        pRange->SetText(ec, 0, currentPreedit.c_str(), static_cast<LONG>(currentPreedit.size()));
-        ApplyDisplayAttribute(ec, pContext, pRange);
-        MoveCaretToEnd(ec, pContext, pRange);
+    if (StartComposition(ec, pContext)) {
+        ITfRange* pRange = nullptr;
+        if (SUCCEEDED(composition_->GetRange(&pRange)) && pRange) {
+            pRange->SetText(ec, 0, currentPreedit.c_str(), static_cast<LONG>(currentPreedit.size()));
+            ApplyDisplayAttribute(ec, pContext, pRange);
+            MoveCaretToEnd(ec, pContext, pRange);
 
-        // Query screen position for candidate window
-        ITfContextView* pView = nullptr;
-        if (SUCCEEDED(pContext->GetActiveView(&pView)) && pView) {
-            RECT rc{};
-            BOOL fClipped = FALSE;
-            if (SUCCEEDED(pView->GetTextExt(ec, pRange, &rc, &fClipped))) {
-                anchorRect_ = rc;
+            if (!IsUILessMode()) {
+                // Query screen position for candidate window
+                ITfContextView* pView = nullptr;
+                if (SUCCEEDED(pContext->GetActiveView(&pView)) && pView) {
+                    RECT rc{};
+                    BOOL fClipped = FALSE;
+                    if (SUCCEEDED(pView->GetTextExt(ec, pRange, &rc, &fClipped))) {
+                        anchorRect_ = rc;
+                    }
+                    pView->Release();
+                }
             }
-            pView->Release();
+            pRange->Release();
         }
-        pRange->Release();
     }
 
     if (engine_.IsComposing()) {
@@ -896,22 +907,24 @@ void EbfTextService::DoUpdateComposition(TfEditCookie ec, ITfContext* pContext, 
 void EbfTextService::DoCommitComposition(TfEditCookie ec,
                                          ITfContext* pContext,
                                          const std::wstring& commitText,
-                                         const std::wstring& nextPreedit) {
-    if (composition_ && compositionContext_ == pContext) {
+                                         const std::wstring& nextPreedit,
+                                         ITfComposition* targetComp) {
+    ITfComposition* comp = targetComp ? targetComp : ((compositionContext_ == pContext) ? composition_ : nullptr);
+    if (comp) {
         ITfRange* pRange = nullptr;
-        if (SUCCEEDED(composition_->GetRange(&pRange)) && pRange) {
+        if (SUCCEEDED(comp->GetRange(&pRange)) && pRange) {
             ClearDisplayAttribute(ec, pContext, pRange);
             pRange->SetText(ec, 0, commitText.c_str(), static_cast<LONG>(commitText.size()));
             MoveCaretToEnd(ec, pContext, pRange);
             pRange->Release();
         }
-        EndComposition(ec);
+        comp->EndComposition(ec);
+        if (comp == composition_) {
+            ReleaseCompositionRef();
+        }
     } else if (!commitText.empty()) {
         if (composition_) {
-            if (compositionContext_) {
-                RequestEditSession(compositionContext_, EditOp::CancelComposition, {}, {}, composition_);
-            }
-            ReleaseCompositionRef();
+            CancelActiveComposition();
         }
         ITfInsertAtSelection* pInsert = nullptr;
         ITfRange* pRange = nullptr;
@@ -973,28 +986,33 @@ void EbfTextService::ShowOrUpdateCandidateUI(ITfContext* /*pContext*/) {
     const size_t sel = engine_.GetSelectedIndex();
     const size_t pageSize = engine_.GetPageSize();
 
-    bool showDesktopPopup = true;
+    bool showDesktopPopup = !IsUILessMode();
 
     if (uiElementMgr_ && candUIElem_) {
         candUIElem_->UpdateData(preedit, isQP, cands, sel, pageSize);
         DWORD id = candUIElem_->GetUIElementId();
         if (id == TF_INVALID_UIELEMENTID) {
             BOOL bShow = TRUE;
-            if (SUCCEEDED(uiElementMgr_->BeginUIElement(candUIElem_, &bShow, &id))) {
-                candUIElem_->SetUIElementId(id);
-                candUIElem_->Show(bShow);
-                showDesktopPopup = (bShow != FALSE);
+            DWORD newId = TF_INVALID_UIELEMENTID;
+            if (SUCCEEDED(uiElementMgr_->BeginUIElement(candUIElem_, &bShow, &newId)) &&
+                newId != TF_INVALID_UIELEMENTID) {
+                if (IsUILessMode()) {
+                    bShow = FALSE;
+                }
+                candUIElem_->SetUIElementId(newId);
+                candUIElem_->SetShownInternal(bShow);
+                showDesktopPopup = !IsUILessMode() && (bShow != FALSE);
             }
         } else {
             uiElementMgr_->UpdateUIElement(id);
-            showDesktopPopup = (candUIElem_->IsShownInternal() != FALSE);
+            showDesktopPopup = !IsUILessMode() && (candUIElem_->IsShownInternal() != FALSE);
         }
     }
 
     if (showDesktopPopup) {
         candWindow_.UpdateAndShow(preedit, isQP, engine_.IsFullWidthChar(), cands, sel, pageSize, anchorRect_);
     } else {
-        // DirectX game is rendering candidates natively via ITfCandidateListUIElement
+        // DirectX game is rendering candidates natively via ITfCandidateListUIElement / UI-less mode
         candWindow_.Hide();
     }
 }
@@ -1010,9 +1028,89 @@ void EbfTextService::HideCandidateUI() {
         if (id != TF_INVALID_UIELEMENTID) {
             uiElementMgr_->EndUIElement(id);
             candUIElem_->SetUIElementId(TF_INVALID_UIELEMENTID);
-            candUIElem_->Show(FALSE);
+            candUIElem_->SetShownInternal(FALSE);
         }
     }
+}
+
+void EbfTextService::OnUIElementShowChanged(BOOL bShow) {
+    if (IsUILessMode() || !bShow || !engine_.IsComposing()) {
+        candWindow_.Hide();
+    } else {
+        candWindow_.UpdateAndShow(engine_.GetPreeditString(),
+                                  engine_.IsQuanPinMode(),
+                                  engine_.IsFullWidthChar(),
+                                  engine_.GetCandidates(),
+                                  engine_.GetSelectedIndex(),
+                                  engine_.GetPageSize(),
+                                  anchorRect_);
+    }
+}
+
+HRESULT EbfTextService::OnUIElementSetSelection(UINT nIndex) {
+    if (!engine_.SetSelectedIndex(nIndex)) {
+        return E_INVALIDARG;
+    }
+    if (candUIElem_) {
+        candUIElem_->UpdateSelection(nIndex);
+        const DWORD id = candUIElem_->GetUIElementId();
+        if (uiElementMgr_ && id != TF_INVALID_UIELEMENTID) {
+            uiElementMgr_->UpdateUIElement(id);
+        }
+    }
+    if (!IsUILessMode() && (!candUIElem_ || candUIElem_->IsShownInternal())) {
+        candWindow_.UpdateAndShow(engine_.GetPreeditString(),
+                                  engine_.IsQuanPinMode(),
+                                  engine_.IsFullWidthChar(),
+                                  engine_.GetCandidates(),
+                                  engine_.GetSelectedIndex(),
+                                  engine_.GetPageSize(),
+                                  anchorRect_);
+    }
+    return S_OK;
+}
+
+HRESULT EbfTextService::OnUIElementFinalize() {
+    if (!engine_.IsComposing()) {
+        return S_OK;
+    }
+
+    ITfContext* targetCtx = nullptr;
+    if (compositionContext_) {
+        targetCtx = compositionContext_;
+        targetCtx->AddRef();
+    } else if (threadMgr_) {
+        ITfDocumentMgr* pDocMgr = nullptr;
+        if (SUCCEEDED(threadMgr_->GetFocus(&pDocMgr)) && pDocMgr) {
+            pDocMgr->GetTop(&targetCtx);
+            pDocMgr->Release();
+        }
+    }
+
+    const KeyResult res = engine_.FinalizeSelection();
+    if (res.action == KeyAction::Commit) {
+        if (targetCtx) {
+            RequestEditSession(targetCtx, EditOp::CommitText, res.commitText, {}, composition_);
+        }
+        ReleaseCompositionRef();
+    } else {
+        CancelActiveComposition(targetCtx);
+    }
+
+    if (targetCtx) {
+        targetCtx->Release();
+    }
+    HideCandidateUI();
+    return S_OK;
+}
+
+HRESULT EbfTextService::OnUIElementAbort() {
+    if (engine_.IsComposing()) {
+        engine_.AbortComposition();
+    }
+    CancelActiveComposition();
+    HideCandidateUI();
+    return S_OK;
 }
 
 } // namespace ebf

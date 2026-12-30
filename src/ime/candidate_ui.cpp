@@ -5,12 +5,11 @@
 #include <cwchar>
 
 #include "ime/globals.h"
+#include "ime/text_service.h"
 
 namespace ebf {
 
 namespace {
-
-constexpr wchar_t kCandidateWndClass[] = L"EBFIMECandidateWindow";
 
 std::wstring AsciiToWide(const std::string& s) {
     std::wstring out;
@@ -67,16 +66,22 @@ int QueryMonitorDpi(HMONITOR hMon) {
 // CandidateListUIElement (TSF UILess / DirectX support)
 // ============================================================================
 
-CandidateListUIElement::CandidateListUIElement() {
+CandidateListUIElement::CandidateListUIElement(EbfTextService* service)
+    : service_(service) {
     DllAddRef();
 }
 
 CandidateListUIElement::~CandidateListUIElement() {
-    if (docMgr_) {
-        docMgr_->Release();
-        docMgr_ = nullptr;
-    }
+    DetachService();
     DllRelease();
+}
+
+void CandidateListUIElement::DetachService() {
+    service_ = nullptr;
+    SetDocumentMgr(nullptr);
+    uiElementId_ = TF_INVALID_UIELEMENTID;
+    shown_ = FALSE;
+    ClearData();
 }
 
 STDMETHODIMP CandidateListUIElement::QueryInterface(REFIID riid, void** ppvObj) {
@@ -84,8 +89,9 @@ STDMETHODIMP CandidateListUIElement::QueryInterface(REFIID riid, void** ppvObj) 
     *ppvObj = nullptr;
     if (IsEqualIID(riid, IID_IUnknown) ||
         IsEqualIID(riid, IID_ITfUIElement) ||
-        IsEqualIID(riid, IID_ITfCandidateListUIElement)) {
-        *ppvObj = static_cast<ITfCandidateListUIElement*>(this);
+        IsEqualIID(riid, IID_ITfCandidateListUIElement) ||
+        IsEqualIID(riid, __uuidof(ITfCandidateListUIElementBehavior))) {
+        *ppvObj = static_cast<ITfCandidateListUIElementBehavior*>(this);
         AddRef();
         return S_OK;
     }
@@ -117,7 +123,14 @@ STDMETHODIMP CandidateListUIElement::GetGUID(GUID* pguid) {
 }
 
 STDMETHODIMP CandidateListUIElement::Show(BOOL bShow) {
-    shown_ = bShow;
+    if (service_ && service_->IsUILessMode()) {
+        shown_ = FALSE;
+        return S_OK;
+    }
+    shown_ = (bShow != FALSE) ? TRUE : FALSE;
+    if (service_) {
+        service_->OnUIElementShowChanged(shown_);
+    }
     return S_OK;
 }
 
@@ -172,6 +185,17 @@ STDMETHODIMP CandidateListUIElement::GetString(UINT uIndex, BSTR* pstr) {
 
 STDMETHODIMP CandidateListUIElement::GetPageIndex(UINT* pIndex, UINT uSize, UINT* puPageCnt) {
     if (!puPageCnt) return E_INVALIDARG;
+    if (!customPageIndices_.empty()) {
+        const UINT pageCnt = candidates_.empty() ? 0 : static_cast<UINT>(customPageIndices_.size());
+        *puPageCnt = pageCnt;
+        if (pIndex && uSize > 0) {
+            const UINT toCopy = std::min(uSize, pageCnt);
+            for (UINT i = 0; i < toCopy; ++i) {
+                pIndex[i] = customPageIndices_[i];
+            }
+        }
+        return S_OK;
+    }
     const UINT pageCnt = candidates_.empty()
                              ? 0
                              : static_cast<UINT>((candidates_.size() + pageSize_ - 1) / pageSize_);
@@ -185,13 +209,78 @@ STDMETHODIMP CandidateListUIElement::GetPageIndex(UINT* pIndex, UINT uSize, UINT
     return S_OK;
 }
 
-STDMETHODIMP CandidateListUIElement::SetPageIndex(UINT* /*pIndex*/, UINT /*uPageCnt*/) {
-    return E_NOTIMPL;
+STDMETHODIMP CandidateListUIElement::SetPageIndex(UINT* pIndex, UINT uPageCnt) {
+    if (!pIndex || uPageCnt == 0) {
+        return E_INVALIDARG;
+    }
+    if (candidates_.empty()) {
+        if (uPageCnt != 1 || pIndex[0] != 0) {
+            return E_INVALIDARG;
+        }
+    } else {
+        if (pIndex[0] != 0) {
+            return E_INVALIDARG;
+        }
+        for (UINT i = 0; i < uPageCnt; ++i) {
+            if (pIndex[i] >= candidates_.size()) {
+                return E_INVALIDARG;
+            }
+            if (i > 0 && pIndex[i] <= pIndex[i - 1]) {
+                return E_INVALIDARG;
+            }
+        }
+    }
+    customPageIndices_.assign(pIndex, pIndex + uPageCnt);
+    updatedFlags_ |= TF_CLUIE_PAGEINDEX | TF_CLUIE_CURRENTPAGE;
+    return S_OK;
 }
 
 STDMETHODIMP CandidateListUIElement::GetCurrentPage(UINT* puPage) {
     if (!puPage) return E_INVALIDARG;
-    *puPage = candidates_.empty() ? 0 : static_cast<UINT>(selectedIndex_ / pageSize_);
+    if (candidates_.empty()) {
+        *puPage = 0;
+        return S_OK;
+    }
+    if (!customPageIndices_.empty()) {
+        UINT page = 0;
+        for (UINT i = 0; i < static_cast<UINT>(customPageIndices_.size()); ++i) {
+            if (customPageIndices_[i] <= selectedIndex_) {
+                page = i;
+            } else {
+                break;
+            }
+        }
+        *puPage = page;
+        return S_OK;
+    }
+    *puPage = static_cast<UINT>(selectedIndex_ / pageSize_);
+    return S_OK;
+}
+
+STDMETHODIMP CandidateListUIElement::SetSelection(UINT nIndex) {
+    if (nIndex >= candidates_.size()) {
+        return E_INVALIDARG;
+    }
+    if (service_) {
+        return service_->OnUIElementSetSelection(nIndex);
+    }
+    UpdateSelection(nIndex);
+    return S_OK;
+}
+
+STDMETHODIMP CandidateListUIElement::Finalize() {
+    if (service_) {
+        return service_->OnUIElementFinalize();
+    }
+    ClearData();
+    return S_OK;
+}
+
+STDMETHODIMP CandidateListUIElement::Abort() {
+    if (service_) {
+        return service_->OnUIElementAbort();
+    }
+    ClearData();
     return S_OK;
 }
 
@@ -215,10 +304,16 @@ void CandidateListUIElement::UpdateData(const std::wstring& preedit,
     preedit_ = preedit;
     isQuanPin_ = isQuanPin;
     candidates_ = candidates;
+    customPageIndices_.clear();
     selectedIndex_ = selectedIndex;
     pageSize_ = pageSize > 0 ? pageSize : 9;
     updatedFlags_ = TF_CLUIE_COUNT | TF_CLUIE_SELECTION | TF_CLUIE_STRING |
                     TF_CLUIE_PAGEINDEX | TF_CLUIE_CURRENTPAGE;
+}
+
+void CandidateListUIElement::UpdateSelection(size_t selectedIndex) {
+    selectedIndex_ = selectedIndex;
+    updatedFlags_ = TF_CLUIE_SELECTION | TF_CLUIE_CURRENTPAGE;
 }
 
 void CandidateListUIElement::ClearData() {
@@ -226,7 +321,10 @@ void CandidateListUIElement::ClearData() {
     preedit_.shrink_to_fit();
     candidates_.clear();
     candidates_.shrink_to_fit();
+    customPageIndices_.clear();
+    customPageIndices_.shrink_to_fit();
     selectedIndex_ = 0;
+    updatedFlags_ = 0;
 }
 
 // ============================================================================
@@ -304,7 +402,7 @@ void CandidateWindow::Destroy() {
 }
 
 SIZE CandidateWindow::MeasureContent(HDC hdc) {
-    HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font_));
+    HFONT oldFont = font_ ? static_cast<HFONT>(SelectObject(hdc, font_)) : nullptr;
 
     const int padX = Scale(12);
     const int padY = Scale(8);
@@ -339,12 +437,12 @@ SIZE CandidateWindow::MeasureContent(HDC hdc) {
             GetTextExtentPoint32W(hdc, label.c_str(), static_cast<int>(label.size()), &itemSz);
             candW += itemSz.cx;
             if (!isQuanPin_ && !c.fullCode.empty()) {
-                SelectObject(hdc, smallFont_);
+                if (smallFont_) SelectObject(hdc, smallFont_);
                 std::wstring hint = L" " + AsciiToWide(c.fullCode);
                 SIZE hintSz{};
                 GetTextExtentPoint32W(hdc, hint.c_str(), static_cast<int>(hint.size()), &hintSz);
                 candW += hintSz.cx;
-                SelectObject(hdc, font_);
+                if (font_) SelectObject(hdc, font_);
             }
             candW += gap;
             candH = std::max(candH, static_cast<int>(itemSz.cy) + Scale(6));
@@ -353,7 +451,7 @@ SIZE CandidateWindow::MeasureContent(HDC hdc) {
         candW = Scale(120);
     }
 
-    SelectObject(hdc, oldFont);
+    if (oldFont) SelectObject(hdc, oldFont);
 
     SIZE sz{};
     sz.cx = std::max(rowW, candW) + padX * 2;
@@ -478,7 +576,12 @@ void CandidateWindow::OnPaint(HDC hdc) {
 
     // Double buffer
     HDC memDC = CreateCompatibleDC(hdc);
+    if (!memDC) return;
     HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+    if (!bmp) {
+        DeleteDC(memDC);
+        return;
+    }
     HBITMAP oldBmp = static_cast<HBITMAP>(SelectObject(memDC, bmp));
 
     // Clean modern dark-slate theme for high readability in both apps and games
@@ -496,7 +599,7 @@ void CandidateWindow::OnPaint(HDC hdc) {
     DeleteObject(borderPen);
 
     SetBkMode(memDC, TRANSPARENT);
-    HFONT oldFont = static_cast<HFONT>(SelectObject(memDC, font_));
+    HFONT oldFont = font_ ? static_cast<HFONT>(SelectObject(memDC, font_)) : nullptr;
 
     const int padX = Scale(12);
     const int padY = Scale(8);
@@ -535,11 +638,11 @@ void CandidateWindow::OnPaint(HDC hdc) {
         swprintf_s(pageBuf, L"%u/%u",
                    static_cast<unsigned>(page + 1),
                    static_cast<unsigned>(totalPages));
-        SelectObject(memDC, smallFont_);
+        if (smallFont_) SelectObject(memDC, smallFont_);
         SetTextColor(memDC, RGB(150, 158, 174));
         RECT pgRc{rc.right - padX - pageW, padY, rc.right - padX, padY + headerH};
         DrawTextW(memDC, pageBuf, -1, &pgRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        SelectObject(memDC, font_);
+        if (font_) SelectObject(memDC, font_);
     }
 
     // Candidate row
@@ -567,9 +670,9 @@ void CandidateWindow::OnPaint(HDC hdc) {
             SIZE hintSz{};
             if (!isQuanPin_ && !c.fullCode.empty()) {
                 hint = L" " + AsciiToWide(c.fullCode);
-                SelectObject(memDC, smallFont_);
+                if (smallFont_) SelectObject(memDC, smallFont_);
                 GetTextExtentPoint32W(memDC, hint.c_str(), static_cast<int>(hint.size()), &hintSz);
-                SelectObject(memDC, font_);
+                if (font_) SelectObject(memDC, font_);
             }
 
             const int itemW = mainSz.cx + hintSz.cx;
@@ -585,18 +688,18 @@ void CandidateWindow::OnPaint(HDC hdc) {
             DrawTextW(memDC, mainLabel.c_str(), -1, &itemRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
             if (!hint.empty()) {
-                SelectObject(memDC, smallFont_);
+                if (smallFont_) SelectObject(memDC, smallFont_);
                 SetTextColor(memDC, selected ? RGB(210, 226, 255) : RGB(138, 152, 176));
                 RECT hintRc{x + mainSz.cx, y + Scale(2), x + itemW + Scale(2), y + mainSz.cy + Scale(4)};
                 DrawTextW(memDC, hint.c_str(), -1, &hintRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-                SelectObject(memDC, font_);
+                if (font_) SelectObject(memDC, font_);
             }
 
             x += itemW + gap;
         }
     }
 
-    SelectObject(memDC, oldFont);
+    if (oldFont) SelectObject(memDC, oldFont);
     BitBlt(hdc, 0, 0, rc.right, rc.bottom, memDC, 0, 0, SRCCOPY);
     SelectObject(memDC, oldBmp);
     DeleteObject(bmp);

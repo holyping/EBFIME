@@ -10,9 +10,13 @@
 
 namespace ebf {
 
-class CandidateListUIElement final : public ITfCandidateListUIElement {
+class EbfTextService;
+
+inline constexpr wchar_t kCandidateWndClass[] = L"EBFIMECandidateWindow";
+
+class CandidateListUIElement final : public ITfCandidateListUIElementBehavior {
 public:
-    CandidateListUIElement();
+    explicit CandidateListUIElement(EbfTextService* service = nullptr);
     ~CandidateListUIElement();
 
     // IUnknown
@@ -36,20 +40,29 @@ public:
     STDMETHODIMP SetPageIndex(UINT* pIndex, UINT uPageCnt) override;
     STDMETHODIMP GetCurrentPage(UINT* puPage) override;
 
-    // Data update helpers
+    // ITfCandidateListUIElementBehavior
+    STDMETHODIMP SetSelection(UINT nIndex) override;
+    STDMETHODIMP Finalize() override;
+    STDMETHODIMP Abort() override;
+
+    // Data update & lifecycle helpers
+    void DetachService();
     void SetDocumentMgr(ITfDocumentMgr* pDocMgr);
     void UpdateData(const std::wstring& preedit,
                     bool isQuanPin,
                     const std::vector<CandidateItem>& candidates,
                     size_t selectedIndex,
                     size_t pageSize);
+    void UpdateSelection(size_t selectedIndex);
     void ClearData();
     void SetUIElementId(DWORD id) { uiElementId_ = id; }
     DWORD GetUIElementId() const { return uiElementId_; }
-    bool IsShownInternal() const { return shown_; }
+    bool IsShownInternal() const { return shown_ != FALSE; }
+    void SetShownInternal(BOOL bShow) { shown_ = (bShow != FALSE) ? TRUE : FALSE; }
 
 private:
     LONG refCount_ = 1;
+    EbfTextService* service_ = nullptr; // non-owning; cleared in DetachService()
     DWORD uiElementId_ = TF_INVALID_UIELEMENTID;
     BOOL shown_ = FALSE;
     DWORD updatedFlags_ = 0;
@@ -59,6 +72,7 @@ private:
     bool isQuanPin_ = false;
     bool isFullWidthChar_ = false;
     std::vector<CandidateItem> candidates_;
+    std::vector<UINT> customPageIndices_;
     size_t selectedIndex_ = 0;
     size_t pageSize_ = 9;
 };

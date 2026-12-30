@@ -78,11 +78,13 @@ public:
     void DoCommitComposition(TfEditCookie ec,
                              ITfContext* pContext,
                              const std::wstring& commitText,
-                             const std::wstring& nextPreedit);
+                             const std::wstring& nextPreedit,
+                             ITfComposition* targetComp = nullptr);
     void DoCancelComposition(TfEditCookie ec, ITfContext* pContext, ITfComposition* targetComp = nullptr);
     void DoQueryTextExt(TfEditCookie ec, ITfContext* pContext);
 
-    // Called from EbfLangBarItemButton (taskbar 中/英 button)
+    // Called from EbfLangBarItemButton (taskbar 中/英 button) & UIElement
+    bool IsUILessMode() const { return (activateFlags_ & TF_TMF_UIELEMENTENABLEDONLY) != 0; }
     bool IsEnglishMode() const { return engine_.IsEnglishMode(); }
     bool IsFullWidthChar() const { return engine_.IsFullWidthChar(); }
     bool IsFullWidthPunct() const { return engine_.IsFullWidthPunct(); }
@@ -90,6 +92,12 @@ public:
     void ToggleFullWidthCharFromLangBar();
     void ToggleFullWidthPunctFromLangBar();
     void OpenSettingsDialog(HWND hwndParent);
+
+    // Called from CandidateListUIElement (ITfCandidateListUIElementBehavior)
+    void OnUIElementShowChanged(BOOL bShow);
+    HRESULT OnUIElementSetSelection(UINT nIndex);
+    HRESULT OnUIElementFinalize();
+    HRESULT OnUIElementAbort();
 
 private:
     void LoadDictionaries();
@@ -104,6 +112,7 @@ private:
     void ClearDisplayAttribute(TfEditCookie ec, ITfContext* pContext, ITfRange* pRange);
 
     bool StartComposition(TfEditCookie ec, ITfContext* pContext);
+    void CancelActiveComposition(ITfContext* fallbackContext = nullptr);
     void ReleaseCompositionRef();
     void EndComposition(TfEditCookie ec);
     void MoveCaretToEnd(TfEditCookie ec, ITfContext* pContext, ITfRange* pRange);

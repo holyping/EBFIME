@@ -174,11 +174,54 @@ bool InputEngine::SetCurrentPage(size_t page) {
     return true;
 }
 
+bool InputEngine::SetSelectedIndex(size_t index) {
+    if (!IsComposing() || index >= candidates_.size()) {
+        return false;
+    }
+    selectedIndex_ = index;
+    return true;
+}
+
+KeyResult InputEngine::FinalizeSelection() {
+    KeyResult res;
+    if (!IsComposing()) {
+        return res;
+    }
+    if (!candidates_.empty()) {
+        return CommitCandidateAt(selectedIndex_);
+    }
+    if (!codeBuffer_.empty()) {
+        res.action = KeyAction::Commit;
+        res.commitText = FormatPreeditForCommit();
+        ResetComposition();
+        return res;
+    }
+    ResetComposition();
+    res.action = KeyAction::Cancel;
+    return res;
+}
+
+KeyResult InputEngine::AbortComposition() {
+    KeyResult res;
+    if (!IsComposing()) {
+        return res;
+    }
+    ResetComposition();
+    res.action = KeyAction::Cancel;
+    return res;
+}
+
 void InputEngine::ResetComposition() {
     quanpinMode_ = false;
     codeBuffer_.clear();
     candidates_.clear();
     selectedIndex_ = 0;
+}
+
+void InputEngine::ShrinkBuffers() {
+    ResetComposition();
+    codeBuffer_.shrink_to_fit();
+    candidates_.shrink_to_fit();
 }
 
 const MBDict* InputEngine::ActiveDict() const {

@@ -58,8 +58,12 @@ public:
     size_t GetCurrentPage() const;
     size_t GetPageCount() const;
     bool SetCurrentPage(size_t page);
+    bool SetSelectedIndex(size_t index);
+    KeyResult FinalizeSelection();
+    KeyResult AbortComposition();
 
     void ResetComposition();
+    void ShrinkBuffers();
 
     // Non-mutating check for TSF OnTestKeyDown.
     // `vk` is a Windows virtual-key code; `ch` is the translated ASCII char (0 if non-char).

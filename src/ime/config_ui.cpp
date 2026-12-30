@@ -11,8 +11,6 @@ namespace ebf {
 
 namespace {
 
-constexpr wchar_t kConfigWndClass[] = L"EBFIMEConfigWindow";
-
 constexpr int IDC_CFG_MODE_CN     = 2001;
 constexpr int IDC_CFG_MODE_EN     = 2002;
 constexpr int IDC_CFG_PUNCT_FULL  = 2003;
@@ -320,16 +318,44 @@ bool ShowConfigDialog(HWND hwndParent) {
     UpdateWindow(hwnd);
 
     MSG msg{};
-    while (!st.closed && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    bool gotQuit = false;
+    WPARAM quitCode = 0;
+    while (!st.closed) {
+        const BOOL ret = GetMessageW(&msg, nullptr, 0, 0);
+        if (ret == 0) {
+            gotQuit = true;
+            quitCode = msg.wParam;
+            break;
+        }
+        if (ret < 0) {
+            break;
+        }
         if (!IsDialogMessageW(hwnd, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
     }
 
+    if (st.hwnd && IsWindow(st.hwnd)) {
+        DestroyWindow(st.hwnd);
+        st.hwnd = nullptr;
+    }
+    if (st.font) {
+        DeleteObject(st.font);
+        st.font = nullptr;
+    }
+    if (st.titleFont) {
+        DeleteObject(st.titleFont);
+        st.titleFont = nullptr;
+    }
+
     if (st.hwndParent && IsWindow(st.hwndParent)) {
         EnableWindow(st.hwndParent, TRUE);
         SetForegroundWindow(st.hwndParent);
+    }
+
+    if (gotQuit) {
+        PostQuitMessage(static_cast<int>(quitCode));
     }
 
     return st.saved;
