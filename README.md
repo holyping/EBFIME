@@ -9,6 +9,7 @@
 - **全角 / 半角独立切换**：
   - `Shift + Space`：切换**全角 / 半角文字**（英文字母、数字与空格 `　`），中英文模式下均生效。
   - `Ctrl + .`：切换**全角 / 半角标点**（规则由 [punct.txt](punct.txt) 编译为 `punct.mb`，含成对引号 `“`/`”`、`‘`/`’` 自动交替）。
+- **任务栏「中 / 英」切换按钮**：实现 `ITfLangBarItemButton` + `GUID_LBI_INPUTMODE`，左键切换中/英，右键菜单可切换中/英、全角文字、中文标点。
 - **高速 `.mb` 码表**：内存映射（`CreateFileMappingW` / `MapViewOfFile`）零拷贝只读共享 + 32 桶首字符索引 + 二分查找 + 权重降序排序。
 - **DirectX 游戏兼容**：
   - 注册 `GUID_TFCAT_TIPCAP_UIELEMENTENABLED`、`GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT` 等完整 TSF 类别。
@@ -16,35 +17,81 @@
   - 桌面 / 无边框窗口模式下，候选窗使用 `WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` 与 `MA_NOACTIVATE`，绝不抢占游戏键盘焦点。
   - 同时构建 64 位 `EBFIME64.dll` 与 32 位 `EBFIME32.dll`。
 
-## 码表文件说明
+## 目录与码表文件说明
+- `CMakeLists.txt`：唯一工程定义文件（`build-x64/`、`build-x86/` 中的 `.slnx` / `.vcxproj` 均由 CMake 在本机动态生成，已加入 `.gitignore`，**无需**提交到 Git）。
 - `cqlb.txt` → `cqlb.mb`（超强两笔主码表，格式：`字\t简码\t权重\t全码`）
 - `QuanPin.txt` → `quanpin.mb`（已转换为 `cqlb.txt` 格式的全拼码表）
-- `QuanPin.txt.bak`（原始 `"A"="啊"` 格式备份）
 - `punct.txt` → `punct.mb`（全角标点映射码表）
+- `assets/`：`ebfime.ico`（主图标）、`mode_cn.ico`（`中`）、`mode_en.ico`（`英`）
+- `scripts/build_all.ps1`：一键完整构建脚本（32 位 DLL + 64 位 DLL + 安装程序 + 测试）
+- `scripts/build_mb.ps1`：一键重新生成全部 `.mb` 码表
+- `scripts/build_icon.ps1`：重新生成全部 `.ico` 图标
 
-## 构建
+## 从源码编译（第三方完整构建指南）
+
+### 环境要求
+- Windows 10 / 11（64 位）
+- **Visual Studio 2022 或 2026**（安装时勾选「**使用 C++ 的桌面开发**」，自带 Windows SDK 与 CMake）
+- CMake 3.20+（若已安装 VS 自带的 CMake，无需单独安装）
+- PowerShell 5.1+
+
+### 方式 A：一键全自动编译（推荐）
+
+克隆仓库后，在项目根目录打开 PowerShell 运行：
 
 ```powershell
-$cmake = "D:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
-& $cmake -B build-x64 -G "Visual Studio 18 2026" -A x64 -DEBF_BUILD_SETUP=ON
-& $cmake --build build-x64 --config Release
-
-& $cmake -B build-x86 -G "Visual Studio 18 2026" -A Win32
-& $cmake --build build-x86 --config Release
+powershell -ExecutionPolicy Bypass -File scripts\build_all.ps1
 ```
 
-## 制作码表
+脚本会自动通过 `PATH` 或 `vswhere.exe` 查找本机 CMake，并按正确顺序完成：
+1. 编译 32 位 `build-x86\Release\EBFIME32.dll`
+2. 编译 64 位 `ebf_core`、`ebf_mb_maker.exe`、`ebf_tests.exe`、`EBFIME64.dll`
+3. 打包生成根目录独立安装程序 **`超强两笔输入法安装程序.exe`**
+4. 运行单元测试与句柄/GDI/USER/COM 泄漏压力测试
 
-一键重新生成全部 `.mb` 文件：
+常用可选参数：
+- `-RebuildMB`：强制从 `cqlb.txt`、`QuanPin.txt`、`punct.txt` 重新生成全部 `.mb`
+- `-RebuildIcons`：强制重新生成 `assets\*.ico`
+- `-SkipTests`：跳过末尾单元测试
+
+### 方式 B：手动分步 CMake 编译
+
+> **注意**：安装程序资源文件 [src/setup/setup.rc](src/setup/setup.rc) 会同时内嵌 `EBFIME32.dll` 与 `EBFIME64.dll`，因此**必须先编译 32 位 `build-x86`，再构建 64 位 `ebf_setup`**。
 
 ```powershell
+# 1. 配置并编译 32 位 TSF DLL（兼容 32 位 DirectX 游戏）
+cmake -B build-x86 -A Win32
+cmake --build build-x86 --config Release --target ebfime
+
+# 2. 配置并编译 64 位核心库、工具、测试与 TSF DLL
+cmake -B build-x64 -A x64 -DEBF_BUILD_SETUP=ON
+cmake --build build-x64 --config Release --target ebf_core ebf_mb_maker ebf_tests ebfime
+
+# 3. （可选）如果修改了 txt 码表，重新生成 .mb 文件
+powershell -ExecutionPolicy Bypass -File scripts\build_mb.ps1
+
+# 4. 打包生成独立安装程序（输出到根目录：超强两笔输入法安装程序.exe）
+cmake --build build-x64 --config Release --target ebf_setup
+
+# 5. 运行单元测试与泄漏检测
+.\build-x64\Release\ebf_tests.exe cqlb.mb quanpin.mb punct.mb
+```
+
+> **提示（使用 Visual Studio IDE 调试/编辑）**：
+> - 直接用 Visual Studio 2022/2026 的「**打开本地文件夹**」打开仓库根目录即可自动识别 `CMakeLists.txt`；
+> - 或者在执行完上述 `cmake -B build-x64 -A x64` 后，打开本机生成的 `build-x64\EBFIME.slnx` / `.sln`。
+
+## 重新制作码表与图标
+
+```powershell
+# 重新生成全部 .mb 文件
 .\scripts\build_mb.ps1
-```
 
-如需从原始备份 `QuanPin.txt.bak` 重新转换 `QuanPin.txt` 并生成全部 `.mb`：
-
-```powershell
+# 若需从原始备份 QuanPin.txt.bak 重新转换 QuanPin.txt 并生成全部 .mb
 .\scripts\build_mb.ps1 -ReconvertFromBak
+
+# 重新生成全部 .ico 图标
+.\scripts\build_icon.ps1
 ```
 
 ## 安装与卸载

@@ -84,6 +84,7 @@ if(WIN32)
             src/setup/resource.h
             src/setup/setup.rc
         )
+        add_dependencies(ebf_setup ebfime)
         target_include_directories(ebf_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_link_libraries(ebf_setup PRIVATE
             ole32
