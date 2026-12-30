@@ -314,7 +314,7 @@ SIZE CandidateWindow::MeasureContent(HDC hdc) {
 
     std::wstring header = isQuanPin_
                               ? (isFullWidthChar_ ? L"[全拼·全] " : L"[全拼] ")
-                              : (isFullWidthChar_ ? L"[超强两笔·全] " : L"[超强两笔] ");
+                              : (isFullWidthChar_ ? L"[全] " : L"");
     header += preedit_;
     SIZE hdrSize{};
     GetTextExtentPoint32W(hdc, header.c_str(), static_cast<int>(header.size()), &hdrSize);
@@ -507,14 +507,20 @@ void CandidateWindow::OnPaint(HDC hdc) {
     // Header: mode badge + preedit + page indicator
     std::wstring badge = isQuanPin_
                              ? (isFullWidthChar_ ? L"[全拼·全] " : L"[全拼] ")
-                             : (isFullWidthChar_ ? L"[超强两笔·全] " : L"[超强两笔] ");
+                             : (isFullWidthChar_ ? L"[全] " : L"");
     SIZE badgeSz{};
-    GetTextExtentPoint32W(memDC, badge.c_str(), static_cast<int>(badge.size()), &badgeSz);
-    const int headerH = std::max(Scale(22), static_cast<int>(badgeSz.cy) + Scale(2));
+    if (!badge.empty()) {
+        GetTextExtentPoint32W(memDC, badge.c_str(), static_cast<int>(badge.size()), &badgeSz);
+    }
+    SIZE lineMetricsSz{};
+    GetTextExtentPoint32W(memDC, L"A", 1, &lineMetricsSz);
+    const int headerH = std::max({Scale(22), static_cast<int>(badgeSz.cy) + Scale(2), static_cast<int>(lineMetricsSz.cy) + Scale(2)});
 
-    SetTextColor(memDC, isQuanPin_ ? RGB(255, 196, 84) : RGB(110, 190, 255));
-    RECT hdrRc{padX, padY, rc.right - padX, padY + headerH};
-    DrawTextW(memDC, badge.c_str(), -1, &hdrRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    if (!badge.empty()) {
+        SetTextColor(memDC, isQuanPin_ ? RGB(255, 196, 84) : RGB(110, 190, 255));
+        RECT hdrRc{padX, padY, rc.right - padX, padY + headerH};
+        DrawTextW(memDC, badge.c_str(), -1, &hdrRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
 
     SetTextColor(memDC, RGB(240, 242, 246));
     RECT preRc{padX + badgeSz.cx, padY, rc.right - padX - pageW - Scale(4), padY + headerH};
