@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "common/mb_dict.h"
+#include "common/settings.h"
 
 namespace ebf {
 
@@ -38,6 +39,11 @@ public:
     bool IsFullWidthChar() const { return fullWidthChar_; }
     void SetFullWidthChar(bool fullWidth);
     void ToggleFullWidthChar();
+
+    bool IsAutoCommitUnique() const { return autoCommitUnique_; }
+    void SetAutoCommitUnique(bool enabled) { autoCommitUnique_ = enabled; }
+
+    void ApplySettings(const EbfSettings& settings, bool applyInitialModes);
 
     bool IsQuanPinMode() const { return quanpinMode_; }
     bool IsComposing() const { return quanpinMode_ || !codeBuffer_.empty(); }
@@ -81,6 +87,7 @@ private:
     bool englishMode_ = false;
     bool fullWidthPunct_ = true;
     bool fullWidthChar_ = false;
+    bool autoCommitUnique_ = true;
     bool doubleQuoteOpen_ = true;
     bool singleQuoteOpen_ = true;
     bool quanpinMode_ = false;

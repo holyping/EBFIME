@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <msctf.h>
+#include <ctffunc.h>
 #include <oleauto.h>
 #include <psapi.h>
 
@@ -11,6 +12,7 @@
 
 #include "common/input_engine.h"
 #include "common/mb_dict.h"
+#include "common/settings.h"
 
 namespace {
 
@@ -389,6 +391,33 @@ int wmain(int argc, wchar_t** argv) {
               "English half-width 'a' returns PassThrough");
     }
 
+    // 4e. Settings persistence & autoCommitUnique toggle
+    {
+        constexpr wchar_t kTestKey[] = L"Software\\EBFIME_UnitTest";
+        ebf::EbfSettings ws;
+        ws.defaultEnglish = true;
+        ws.defaultFullWidthPunct = false;
+        ws.defaultFullWidthChar = true;
+        ws.autoCommitUnique = false;
+        ws.pageSize = 7;
+        Check(ebf::SaveSettings(ws, kTestKey), "SaveSettings to test registry key succeeds");
+        const ebf::EbfSettings rs = ebf::LoadSettings(kTestKey);
+        Check(rs.defaultEnglish && !rs.defaultFullWidthPunct && rs.defaultFullWidthChar &&
+              !rs.autoCommitUnique && rs.pageSize == 7 && rs.configVersion >= 1,
+              "LoadSettings round-trips all fields accurately");
+        RegDeleteKeyW(HKEY_CURRENT_USER, kTestKey);
+
+        ebf::InputEngine engine;
+        engine.SetDicts(&erbi, &qp, &punct);
+        engine.SetAutoCommitUnique(false);
+        engine.HandleChar('a');
+        engine.HandleChar('o');
+        engine.HandleChar(',');
+        auto res = engine.HandleChar('z');
+        Check(res.action == ebf::KeyAction::UpdateUI && engine.IsComposing(),
+              "When autoCommitUnique is false, 'ao,z' stays composing");
+    }
+
     // 5. Speed benchmark: 10,000 queries
     {
         const std::vector<std::string> probes = {
@@ -524,6 +553,30 @@ int wmain(int argc, wchar_t** argv) {
                         info2->Release();
                     }
                     dap->Release();
+                }
+
+                // Query ITfFunctionProvider & ITfFnConfigure (Windows 11 Settings -> Options)
+                ITfFunctionProvider* fp = nullptr;
+                if (SUCCEEDED(tip->QueryInterface(IID_ITfFunctionProvider, reinterpret_cast<void**>(&fp))) && fp) {
+                    GUID typeGuid{};
+                    fp->GetType(&typeGuid);
+                    BSTR fpDesc = nullptr;
+                    if (SUCCEEDED(fp->GetDescription(&fpDesc)) && fpDesc) {
+                        SysFreeString(fpDesc);
+                    }
+                    IUnknown* fnUnk = nullptr;
+                    if (SUCCEEDED(fp->GetFunction(GUID_NULL, IID_ITfFnConfigure, &fnUnk)) && fnUnk) {
+                        ITfFnConfigure* cfg = nullptr;
+                        if (SUCCEEDED(fnUnk->QueryInterface(IID_ITfFnConfigure, reinterpret_cast<void**>(&cfg))) && cfg) {
+                            BSTR cfgName = nullptr;
+                            if (SUCCEEDED(cfg->GetDisplayName(&cfgName)) && cfgName) {
+                                SysFreeString(cfgName);
+                            }
+                            cfg->Release();
+                        }
+                        fnUnk->Release();
+                    }
+                    fp->Release();
                 }
 
                 tip->Release();

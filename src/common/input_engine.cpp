@@ -81,6 +81,17 @@ void InputEngine::ToggleFullWidthChar() {
     fullWidthChar_ = !fullWidthChar_;
 }
 
+void InputEngine::ApplySettings(const EbfSettings& settings, bool applyInitialModes) {
+    autoCommitUnique_ = settings.autoCommitUnique;
+    SetPageSize(settings.pageSize);
+    if (applyInitialModes) {
+        englishMode_ = settings.defaultEnglish;
+        fullWidthPunct_ = settings.defaultFullWidthPunct;
+        fullWidthChar_ = settings.defaultFullWidthChar;
+        ResetComposition();
+    }
+}
+
 std::wstring InputEngine::FormatPreeditForCommit() const {
     std::wstring pre = GetPreeditString();
     if (!fullWidthChar_) {
@@ -185,7 +196,7 @@ void InputEngine::RefreshCandidates() {
 }
 
 bool InputEngine::ShouldAutoCommitUnique() const {
-    if (quanpinMode_ || codeBuffer_.empty() || candidates_.size() != 1) {
+    if (!autoCommitUnique_ || quanpinMode_ || codeBuffer_.empty() || candidates_.size() != 1) {
         return false;
     }
     if (!erbiDict_ || !erbiDict_->IsLoaded()) {

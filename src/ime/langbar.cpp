@@ -14,6 +14,48 @@ namespace {
 constexpr UINT kMenuIdChineseMode   = 1;
 constexpr UINT kMenuIdFullWidthChar = 2;
 constexpr UINT kMenuIdFullWidthPunc = 3;
+constexpr UINT kMenuIdSettings      = 4;
+
+UINT ShowTrayContextMenu(EbfTextService* service, POINT pt) {
+    if (!service) return 0;
+
+    if (pt.x == 0 && pt.y == 0) {
+        GetCursorPos(&pt);
+    }
+
+    HMENU hMenu = CreatePopupMenu();
+    if (!hMenu) return 0;
+
+    auto append = [&](UINT id, const wchar_t* text, bool checked) {
+        UINT flags = MF_STRING | (checked ? MF_CHECKED : MF_UNCHECKED);
+        AppendMenuW(hMenu, flags, id, text);
+    };
+
+    append(kMenuIdChineseMode,   L"中文模式 (Shift)",       !service->IsEnglishMode());
+    append(kMenuIdFullWidthChar, L"全角文字 (Shift+Space)",  service->IsFullWidthChar());
+    append(kMenuIdFullWidthPunc, L"中文标点 (Ctrl+.)",       service->IsFullWidthPunct());
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    append(kMenuIdSettings,      L"输入法设置...",           false);
+
+    // Temporary hidden owner window so TrackPopupMenuEx dismisses properly on outside click.
+    HWND hwndTmp = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"STATIC", L"", WS_POPUP,
+        0, 0, 0, 0, nullptr, nullptr, g_hInst, nullptr);
+
+    UINT cmd = 0;
+    if (hwndTmp) {
+        SetForegroundWindow(hwndTmp);
+        cmd = static_cast<UINT>(TrackPopupMenuEx(
+            hMenu,
+            TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            pt.x, pt.y, hwndTmp, nullptr));
+        PostMessageW(hwndTmp, WM_NULL, 0, 0);
+        DestroyWindow(hwndTmp);
+    }
+
+    DestroyMenu(hMenu);
+    return cmd;
+}
 
 } // namespace
 
@@ -84,12 +126,18 @@ STDMETHODIMP EbfLangBarItemButton::GetInfo(TF_LANGBARITEMINFO* pInfo) {
 
 STDMETHODIMP EbfLangBarItemButton::GetStatus(DWORD* pdwStatus) {
     if (!pdwStatus) return E_INVALIDARG;
-    *pdwStatus = 0;
+    *pdwStatus = status_;
     return S_OK;
 }
 
-STDMETHODIMP EbfLangBarItemButton::Show(BOOL /*fShow*/) {
-    return E_NOTIMPL;
+STDMETHODIMP EbfLangBarItemButton::Show(BOOL fShow) {
+    const DWORD newStatus = fShow ? (status_ & ~TF_LBI_STATUS_HIDDEN)
+                                  : (status_ | TF_LBI_STATUS_HIDDEN);
+    if (newStatus != status_) {
+        status_ = newStatus;
+        NotifyUpdate(TF_LBI_STATUS);
+    }
+    return S_OK;
 }
 
 STDMETHODIMP EbfLangBarItemButton::GetTooltipString(BSTR* pbstrToolTip) {
@@ -99,9 +147,16 @@ STDMETHODIMP EbfLangBarItemButton::GetTooltipString(BSTR* pbstrToolTip) {
     return *pbstrToolTip ? S_OK : E_OUTOFMEMORY;
 }
 
-STDMETHODIMP EbfLangBarItemButton::OnClick(TfLBIClick click, POINT /*pt*/, const RECT* /*prcArea*/) {
-    if (click == TF_LBI_CLK_LEFT && service_) {
+STDMETHODIMP EbfLangBarItemButton::OnClick(TfLBIClick click, POINT pt, const RECT* /*prcArea*/) {
+    if (!service_) return S_OK;
+
+    if (click == TF_LBI_CLK_LEFT) {
         service_->ToggleEnglishModeFromLangBar();
+    } else if (click == TF_LBI_CLK_RIGHT) {
+        const UINT cmd = ShowTrayContextMenu(service_, pt);
+        if (cmd != 0) {
+            OnMenuSelect(cmd);
+        }
     }
     return S_OK;
 }
@@ -118,6 +173,8 @@ STDMETHODIMP EbfLangBarItemButton::InitMenu(ITfMenu* pMenu) {
     addItem(kMenuIdChineseMode,   L"中文模式 (Shift)",       !service_->IsEnglishMode());
     addItem(kMenuIdFullWidthChar, L"全角文字 (Shift+Space)",  service_->IsFullWidthChar());
     addItem(kMenuIdFullWidthPunc, L"中文标点 (Ctrl+.)",       service_->IsFullWidthPunct());
+    pMenu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr, nullptr, 0, nullptr);
+    addItem(kMenuIdSettings,      L"输入法设置...",           false);
     return S_OK;
 }
 
@@ -133,6 +190,9 @@ STDMETHODIMP EbfLangBarItemButton::OnMenuSelect(UINT wID) {
         break;
     case kMenuIdFullWidthPunc:
         service_->ToggleFullWidthPunctFromLangBar();
+        break;
+    case kMenuIdSettings:
+        service_->OpenSettingsDialog(nullptr);
         break;
     default:
         break;

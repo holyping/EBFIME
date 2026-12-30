@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <msctf.h>
+#include <ctffunc.h>
 
 #include <string>
 
@@ -19,7 +20,9 @@ class EbfTextService final : public ITfTextInputProcessorEx,
                              public ITfKeyEventSink,
                              public ITfCompositionSink,
                              public ITfDisplayAttributeProvider,
-                             public ITfCompartmentEventSink {
+                             public ITfCompartmentEventSink,
+                             public ITfFnConfigure,
+                             public ITfFunctionProvider {
 public:
     EbfTextService();
     ~EbfTextService();
@@ -61,6 +64,15 @@ public:
     // ITfCompartmentEventSink
     STDMETHODIMP OnChange(REFGUID rguid) override;
 
+    // ITfFunction / ITfFnConfigure (Windows 11 Settings -> Keyboards -> Options)
+    STDMETHODIMP GetDisplayName(BSTR* pbstrName) override;
+    STDMETHODIMP Show(HWND hwndParent, LANGID langid, REFGUID rguidProfile) override;
+
+    // ITfFunctionProvider
+    STDMETHODIMP GetType(GUID* pguid) override;
+    STDMETHODIMP GetDescription(BSTR* pbstrDesc) override;
+    STDMETHODIMP GetFunction(REFGUID rguid, REFIID riid, IUnknown** ppunk) override;
+
     // Called from EbfEditSession
     void DoUpdateComposition(TfEditCookie ec, ITfContext* pContext, const std::wstring& preedit);
     void DoCommitComposition(TfEditCookie ec,
@@ -77,9 +89,11 @@ public:
     void ToggleEnglishModeFromLangBar();
     void ToggleFullWidthCharFromLangBar();
     void ToggleFullWidthPunctFromLangBar();
+    void OpenSettingsDialog(HWND hwndParent);
 
 private:
     void LoadDictionaries();
+    void ReloadSettingsIfChanged(bool applyInitialModes);
     void InitCompartments();
     void UninitCompartments();
     void SyncCompartmentsFromEngine();
@@ -115,6 +129,7 @@ private:
     DWORD openCloseSinkCookie_ = TF_INVALID_COOKIE;
     DWORD convModeSinkCookie_ = TF_INVALID_COOKIE;
     bool updatingCompartments_ = false;
+    uint32_t lastConfigVersion_ = 0;
     TfGuidAtom inputAttrAtom_ = TF_INVALID_GUIDATOM;
 
     ITfComposition* composition_ = nullptr;

@@ -29,6 +29,33 @@ bool ClsidToString(REFCLSID clsid, wchar_t* buf, size_t count) {
     return StringFromGUID2(clsid, buf, static_cast<int>(count)) > 0;
 }
 
+// Enable/disable this TSF profile in the current user's Windows 11 Settings -> Keyboards list.
+void ApplyInstallLayoutOrTip(bool install) {
+    wchar_t clsidStr[64]{};
+    wchar_t profStr[64]{};
+    if (!ClsidToString(CLSID_EBFIME, clsidStr, 64) ||
+        !ClsidToString(GUID_EBFIME_PROFILE, profStr, 64)) {
+        return;
+    }
+
+    wchar_t layoutDesc[192]{};
+    wsprintfW(layoutDesc, L"%04X:%s%s", kProfileLangId, clsidStr, profStr);
+
+    HMODULE hInput = LoadLibraryW(L"input.dll");
+    if (!hInput) {
+        return;
+    }
+
+    using InstallLayoutOrTipFn = BOOL(WINAPI*)(LPCWSTR, DWORD);
+    auto fn = reinterpret_cast<InstallLayoutOrTipFn>(GetProcAddress(hInput, "InstallLayoutOrTip"));
+    if (fn) {
+        constexpr DWORD kIlotUninstall = 0x00000001;
+        fn(layoutDesc, install ? 0 : kIlotUninstall);
+    }
+
+    FreeLibrary(hInput);
+}
+
 LONG RegisterComServer() {
     wchar_t clsidStr[64]{};
     if (!ClsidToString(CLSID_EBFIME, clsidStr, 64)) {
@@ -106,6 +133,9 @@ HRESULT RegisterProfiles() {
             TRUE,
             0);
         pProfileMgr->Release();
+        if (SUCCEEDED(hr)) {
+            ApplyInstallLayoutOrTip(true);
+        }
         return hr;
     }
 
@@ -126,11 +156,15 @@ HRESULT RegisterProfiles() {
                 0);
         }
         pProfiles->Release();
+        if (SUCCEEDED(hr)) {
+            ApplyInstallLayoutOrTip(true);
+        }
     }
     return hr;
 }
 
 void UnregisterProfiles() {
+    ApplyInstallLayoutOrTip(false);
     ITfInputProcessorProfileMgr* pProfileMgr = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
                                    IID_ITfInputProcessorProfileMgr,

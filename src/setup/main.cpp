@@ -490,20 +490,20 @@ void CreateControls(HWND hwnd) {
                                     hwnd, reinterpret_cast<HMENU>(IDC_EDIT_LOG), nullptr, nullptr);
     setFont(g_app.hwndLog, g_app.font);
 
-    g_app.hwndInstall = CreateWindowExW(0, L"BUTTON", L"安装 / 更新",
-                                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                                        Scale(210), Scale(300), Scale(100), Scale(32),
-                                        hwnd, reinterpret_cast<HMENU>(IDC_BTN_INSTALL), nullptr, nullptr);
-    setFont(g_app.hwndInstall, g_app.font);
-
     g_app.hwndUninstall = CreateWindowExW(0, L"BUTTON", L"卸载",
-                                          WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                          Scale(318), Scale(300), Scale(88), Scale(32),
+                                          WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                          Scale(20), Scale(300), Scale(88), Scale(32),
                                           hwnd, reinterpret_cast<HMENU>(IDC_BTN_UNINSTALL), nullptr, nullptr);
     setFont(g_app.hwndUninstall, g_app.font);
 
+    g_app.hwndInstall = CreateWindowExW(0, L"BUTTON", L"安装 / 更新",
+                                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                                        Scale(306), Scale(300), Scale(100), Scale(32),
+                                        hwnd, reinterpret_cast<HMENU>(IDC_BTN_INSTALL), nullptr, nullptr);
+    setFont(g_app.hwndInstall, g_app.font);
+
     g_app.hwndClose = CreateWindowExW(0, L"BUTTON", L"关闭",
-                                      WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                      WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                                       Scale(414), Scale(300), Scale(86), Scale(32),
                                       hwnd, reinterpret_cast<HMENU>(IDC_BTN_CLOSE), nullptr, nullptr);
     setFont(g_app.hwndClose, g_app.font);
@@ -524,6 +524,56 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         HDC hdc = reinterpret_cast<HDC>(wParam);
         SetBkMode(hdc, TRANSPARENT);
         return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+    }
+
+    case WM_DRAWITEM: {
+        auto* dis = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+        if (dis && dis->CtlID == IDC_BTN_UNINSTALL) {
+            const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
+            const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+            const bool focused = (dis->itemState & ODS_FOCUS) != 0;
+
+            const COLORREF fillColor = disabled ? RGB(214, 184, 184)
+                                     : pressed  ? RGB(172, 28, 28)
+                                                : RGB(212, 46, 46);
+            const COLORREF borderColor = disabled ? RGB(190, 160, 160)
+                                       : pressed  ? RGB(135, 20, 20)
+                                                  : RGB(176, 32, 32);
+            const COLORREF textColor = disabled ? RGB(245, 245, 245) : RGB(255, 255, 255);
+
+            HDC hdc = dis->hDC;
+            RECT rc = dis->rcItem;
+
+            // Clear background corners outside RoundRect
+            FillRect(hdc, &rc, GetSysColorBrush(COLOR_WINDOW));
+
+            HBRUSH hBrush = CreateSolidBrush(fillColor);
+            HPEN hPen = CreatePen(PS_SOLID, 1, borderColor);
+            HBRUSH oldBrush = static_cast<HBRUSH>(SelectObject(hdc, hBrush));
+            HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, hPen));
+
+            const int radius = Scale(4);
+            RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, radius, radius);
+
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(hBrush);
+            DeleteObject(hPen);
+
+            HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, g_app.font));
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, textColor);
+            DrawTextW(hdc, L"卸载", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(hdc, oldFont);
+
+            if (focused && !disabled) {
+                RECT focusRc = rc;
+                InflateRect(&focusRc, -Scale(3), -Scale(3));
+                DrawFocusRect(hdc, &focusRc);
+            }
+            return TRUE;
+        }
+        break;
     }
 
     case WM_COMMAND:

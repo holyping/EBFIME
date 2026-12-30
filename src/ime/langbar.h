@@ -39,13 +39,14 @@ public:
     STDMETHODIMP AdviseSink(REFIID riid, IUnknown* punk, DWORD* pdwCookie) override;
     STDMETHODIMP UnadviseSink(DWORD dwCookie) override;
 
-    void NotifyUpdate(DWORD flags = TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
+    void NotifyUpdate(DWORD flags = TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
     void DetachService();
 
 private:
     static constexpr DWORD kSinkCookie = 1;
 
     LONG refCount_ = 1;
+    DWORD status_ = 0;
     EbfTextService* service_ = nullptr; // non-owning; cleared in DetachService()
     ITfLangBarItemSink* sink_ = nullptr;
 };

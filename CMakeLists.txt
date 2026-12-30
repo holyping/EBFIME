@@ -17,10 +17,12 @@ add_library(ebf_core STATIC
     src/common/mb_dict.cpp
     src/common/input_engine.h
     src/common/input_engine.cpp
+    src/common/settings.h
+    src/common/settings.cpp
 )
 target_include_directories(ebf_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(WIN32)
-    target_link_libraries(ebf_core PUBLIC kernel32)
+    target_link_libraries(ebf_core PUBLIC kernel32 advapi32)
 endif()
 
 # Code table converter and .mb builder
@@ -47,6 +49,8 @@ if(WIN32)
         src/ime/register.cpp
         src/ime/candidate_ui.h
         src/ime/candidate_ui.cpp
+        src/ime/config_ui.h
+        src/ime/config_ui.cpp
         src/ime/display_attr.h
         src/ime/display_attr.cpp
         src/ime/edit_session.h

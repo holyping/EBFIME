@@ -2,6 +2,8 @@
 
 #include <shlobj.h>
 
+#include "common/settings.h"
+#include "ime/config_ui.h"
 #include "ime/display_attr.h"
 #include "ime/edit_session.h"
 #include "ime/globals.h"
@@ -81,6 +83,10 @@ STDMETHODIMP EbfTextService::QueryInterface(REFIID riid, void** ppvObj) {
         *ppvObj = static_cast<ITfDisplayAttributeProvider*>(this);
     } else if (IsEqualIID(riid, IID_ITfCompartmentEventSink)) {
         *ppvObj = static_cast<ITfCompartmentEventSink*>(this);
+    } else if (IsEqualIID(riid, IID_ITfFunction) || IsEqualIID(riid, IID_ITfFnConfigure)) {
+        *ppvObj = static_cast<ITfFnConfigure*>(this);
+    } else if (IsEqualIID(riid, IID_ITfFunctionProvider)) {
+        *ppvObj = static_cast<ITfFunctionProvider*>(this);
     } else {
         return E_NOINTERFACE;
     }
@@ -253,7 +259,23 @@ void EbfTextService::UninitLangBar() {
 
 void EbfTextService::NotifyLangBarUpdate() {
     if (langBarBtn_) {
-        langBarBtn_->NotifyUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
+        langBarBtn_->NotifyUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+    }
+}
+
+void EbfTextService::ReloadSettingsIfChanged(bool applyInitialModes) {
+    const EbfSettings s = LoadSettings();
+    if (applyInitialModes || s.configVersion != lastConfigVersion_) {
+        lastConfigVersion_ = s.configVersion;
+        engine_.ApplySettings(s, applyInitialModes);
+    }
+}
+
+void EbfTextService::OpenSettingsDialog(HWND hwndParent) {
+    if (ShowConfigDialog(hwndParent)) {
+        ReloadSettingsIfChanged(true);
+        SyncCompartmentsFromEngine();
+        NotifyLangBarUpdate();
     }
 }
 
@@ -297,6 +319,7 @@ STDMETHODIMP EbfTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWOR
     activateFlags_ = dwFlags;
 
     LoadDictionaries();
+    ReloadSettingsIfChanged(true);
 
     // Register display attribute GUID atom
     ITfCategoryMgr* pCatMgr = nullptr;
@@ -466,6 +489,43 @@ STDMETHODIMP EbfTextService::OnChange(REFGUID rguid) {
 }
 
 // ============================================================================
+// ITfFunction / ITfFnConfigure / ITfFunctionProvider
+// ============================================================================
+
+STDMETHODIMP EbfTextService::GetDisplayName(BSTR* pbstrName) {
+    if (!pbstrName) return E_INVALIDARG;
+    *pbstrName = SysAllocString(L"超强两笔输入法设置");
+    return *pbstrName ? S_OK : E_OUTOFMEMORY;
+}
+
+STDMETHODIMP EbfTextService::Show(HWND hwndParent, LANGID /*langid*/, REFGUID /*rguidProfile*/) {
+    OpenSettingsDialog(hwndParent);
+    return S_OK;
+}
+
+STDMETHODIMP EbfTextService::GetType(GUID* pguid) {
+    if (!pguid) return E_INVALIDARG;
+    *pguid = CLSID_EBFIME;
+    return S_OK;
+}
+
+STDMETHODIMP EbfTextService::GetDescription(BSTR* pbstrDesc) {
+    if (!pbstrDesc) return E_INVALIDARG;
+    *pbstrDesc = SysAllocString(L"超强两笔输入法");
+    return *pbstrDesc ? S_OK : E_OUTOFMEMORY;
+}
+
+STDMETHODIMP EbfTextService::GetFunction(REFGUID rguid, REFIID riid, IUnknown** ppunk) {
+    if (!ppunk) return E_INVALIDARG;
+    *ppunk = nullptr;
+    if ((IsEqualGUID(rguid, GUID_NULL) || IsEqualGUID(rguid, CLSID_EBFIME)) &&
+        IsEqualIID(riid, IID_ITfFnConfigure)) {
+        return QueryInterface(IID_ITfFnConfigure, reinterpret_cast<void**>(ppunk));
+    }
+    return E_NOINTERFACE;
+}
+
+// ============================================================================
 // ITfThreadMgrEventSink
 // ============================================================================
 
@@ -484,6 +544,14 @@ STDMETHODIMP EbfTextService::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumentMg
         engine_.ResetComposition();
         HideCandidateUI();
         shiftDownAlone_ = false;
+    }
+    if (pdimFocus) {
+        ReloadSettingsIfChanged(false);
+        SyncCompartmentsFromEngine();
+        if (langBarBtn_) {
+            langBarBtn_->Show(TRUE);
+        }
+        NotifyLangBarUpdate();
     }
     return S_OK;
 }
@@ -550,6 +618,13 @@ STDMETHODIMP EbfTextService::OnSetFocus(BOOL fForeground) {
         HideCandidateUI();
         engine_.ResetComposition();
         shiftDownAlone_ = false;
+    } else {
+        ReloadSettingsIfChanged(false);
+        SyncCompartmentsFromEngine();
+        if (langBarBtn_) {
+            langBarBtn_->Show(TRUE);
+        }
+        NotifyLangBarUpdate();
     }
     return S_OK;
 }
